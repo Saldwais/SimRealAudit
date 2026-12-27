@@ -1,5 +1,7 @@
 # SimRealAudit
 
+![SimRealAudit marketing illustration](docs/marketing/project-cover.jpg)
+
 **Measure the simulation-to-real gap before claiming a successful transfer.**
 
 A dependency-free Python CLI for comparing timestamped scalar simulation and observation logs. The tool reports mismatch, bias, time-dependent residual drift, coverage, and a bounded diagnostic lag estimate. It fails a channel if tolerances or required coverage are missed; lag compensation cannot turn a failed result into a pass.
