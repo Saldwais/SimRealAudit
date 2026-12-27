@@ -1,0 +1,8 @@
+{
+  "tolerances": {"position_m": [0.025, 0.01]},
+  "max_gap_s": 0.05,
+  "min_coverage": 0.95,
+  "min_pairs": 10,
+  "max_lag_s": 0.12,
+  "lag_step_s": 0.02
+}
