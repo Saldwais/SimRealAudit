@@ -56,6 +56,10 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaises(AuditError): compare(trace([1,2]),trace([1,2]),min_pairs=2.5)
     def test_lag_grid_bound(self):
         with self.assertRaises(AuditError): compare(trace([1,2]),trace([1,2]),max_lag_s=0.2,lag_step_s=0.001)
+    def test_lag_grid_rounded_at_maximum(self):
+        # IEEE division may turn an exact nominal 100-grid quotient into >100.
+        r=compare(trace([0,1]),trace([0,1]),max_lag_s=29*.1,lag_step_s=.029)
+        self.assertEqual(r["channels"]["x"]["lag"]["status"],"insufficient_common_support")
     def test_lag_must_be_integral(self):
         with self.assertRaises(AuditError): compare(trace([1,2]),trace([1,2]),max_lag_s=0.11,lag_step_s=0.1)
     def test_residual_overflow(self):
@@ -104,6 +108,14 @@ class MetricsTests(unittest.TestCase):
         r=compare(trace([0,1,2]),trace([0,2],[0,2]),max_gap_s=1)
         self.assertEqual(r["status"],"fail")
         self.assertEqual(r["channels"]["x"]["missing_pairs"],1)
+    def test_decimal_gap_boundary(self):
+        ref=trace([15,25,35,45],[.15,.25,.35,.45])
+        obs=trace([10,20,30,40,50],[.1,.2,.3,.4,.5])
+        r=compare(ref,obs,max_gap_s=.1)
+        self.assertEqual(r["status"],"pass")
+        self.assertEqual(r["channels"]["x"]["matched_pairs"],4)
+    def test_gap_meaningfully_above_limit(self):
+        self.assertIsNone(_interpolate(trace([0,1],[0,.1000000001]),"x",.05,.1))
     def test_exact_in_large_gap(self):
         self.assertEqual(_interpolate(trace([0,10],[0,10]),"x",10,0.1),10)
     def test_no_overlap(self):
@@ -125,6 +137,22 @@ class MetricsTests(unittest.TestCase):
     def test_relative_threshold_sign(self):
         r=compare(trace([-10,10]),trace([-9,11]),tolerances={"x":[0,.1]})
         self.assertEqual(r["status"],"pass")
+    def test_absolute_tolerance_decimal_boundary(self):
+        r=compare(trace([1,1]),trace([1.1,.9]),tolerances={"x":(.1,0)})
+        self.assertEqual(r["status"],"pass")
+        self.assertEqual(r["channels"]["x"]["violations"],0)
+    def test_relative_tolerance_decimal_boundary(self):
+        r=compare(trace([1,1]),trace([1.1,.9]),tolerances={"x":(0,.1)})
+        self.assertEqual(r["status"],"pass")
+    def test_meaningful_tolerance_excess(self):
+        r=compare(trace([1,1]),trace([1.1000000001,.9]),tolerances={"x":(.1,0)})
+        self.assertEqual(r["channels"]["x"]["violations"],1)
+    def test_zero_tolerance_stays_exact(self):
+        r=compare(trace([1,1]),trace([math.nextafter(1,2),1]),tolerances={"x":(0,0)})
+        self.assertEqual(r["channels"]["x"]["violations"],1)
+    def test_tiny_tolerance_no_absolute_slack(self):
+        r=compare(trace([0,0]),trace([2e-20,0]),tolerances={"x":(1e-20,0)})
+        self.assertEqual(r["channels"]["x"]["violations"],1)
     def test_threshold_violation(self):
         r=compare(trace([0,0]),trace([0,0.101]))
         self.assertEqual(r["status"],"fail")

@@ -36,7 +36,7 @@ Example config:
   "lag_step_s": 0.02
 }
 ```
-Select per-channel tolerance as absolute units + relative fraction × absolute reference magnitude. Every compared sample must satisfy the tolerance. Missing rows matter: report coverage is relative to **all** reference timestamps. The number of matched pairs and coverage must both satisfy the configured minima.
+Select per-channel tolerance as absolute units + relative fraction × absolute reference magnitude. Every compared sample must satisfy the tolerance. Positive gap, tolerance, and coverage boundaries include a relative 1e-12 floating-point guard (no absolute slack); zero error tolerance remains exact. Missing rows matter: report coverage is relative to **all** reference timestamps. The number of matched pairs and coverage must both satisfy the configured minima.
 
 ## Calculations
 

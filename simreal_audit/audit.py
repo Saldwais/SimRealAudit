@@ -66,6 +66,16 @@ def _finite(x, label, *, low=0.0, high=None):
         raise AuditError(f"{label} must be finite and within the allowed range")
     return float(x)
 
+def _exceeds(value, limit):
+    """Strict positive-limit comparison with a narrow floating-point guard.
+
+    No absolute epsilon: a zero tolerance still requires exact equality,
+    and small-scale measurements retain the same relative guard as others.
+    """
+    return value > limit and not (
+        limit > 0.0 and math.isclose(value,limit,rel_tol=1e-12,abs_tol=0.0)
+    )
+
 def _interpolate(trace, channel, t, max_gap):
     if not math.isfinite(t):
         return None
@@ -76,7 +86,7 @@ def _interpolate(trace, channel, t, max_gap):
     if idx == 0 or idx == len(vals):
         return None
     a, b = trace.time[idx-1], trace.time[idx]
-    if b-a > max_gap:
+    if _exceeds(b-a,max_gap):
         return None
     w = (t-a)/(b-a)
     result = (1-w)*vals[idx-1] + w*vals[idx]
@@ -165,7 +175,7 @@ def audit(ref: Trace, obs: Trace, *, tolerances: dict[str, tuple[float,float]], 
     if not isinstance(tolerances, dict) or not tolerances:
         raise AuditError("At least one channel tolerance is required")
     ratio = max_lag_s/lag_step_s
-    if not math.isfinite(ratio) or ratio > 100:
+    if not math.isfinite(ratio) or _exceeds(ratio,100):
         raise AuditError("Lag grid must have at most 201 offsets")
     steps = round(ratio)
     if max_lag_s and (steps == 0 or not math.isclose(ratio,steps,rel_tol=1e-10,abs_tol=1e-10)):
@@ -193,12 +203,12 @@ def audit(ref: Trace, obs: Trace, *, tolerances: dict[str, tuple[float,float]], 
             limit = abs_tol+rel_tol*abs(value)
             if not math.isfinite(limit):
                 raise AuditError("Tolerance overflow")
-            if abs(error)>limit:
+            if _exceeds(abs(error),limit):
                 violations += 1
                 if first is None:
                     first = t
         coverage = len(errors)/len(ref.time)
-        status = "pass" if coverage>=min_coverage and len(errors)>=min_pairs and not violations else "fail"
+        status = "pass" if not _exceeds(min_coverage,coverage) and len(errors)>=min_pairs and not violations else "fail"
         if status=="fail":
             report["status"]="fail"
         report["channels"][name] = {"status":status,"matched_pairs":len(errors),"missing_pairs":len(ref.time)-len(errors),"coverage":coverage,"absolute_tolerance":abs_tol,"relative_tolerance":rel_tol,"violations":violations,"first_violation_s":first,"rmse":_rms(errors) if errors else None,"mae":_scaled_mean(list(map(abs,errors))) if errors else None,"bias":_scaled_mean(errors) if errors else None,"max_abs_error":max(map(abs,errors)) if errors else None,"residual_drift_per_s":_slope(times, errors) if len(errors)>=2 else None,"lag":_lag(ref,obs,name,offsets,max_gap_s,min_pairs)}

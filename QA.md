@@ -10,12 +10,12 @@ The following is a local reproducible validation using invented CSV fixtures, no
 | Alignment | Exact matches and uneven sampling via linear interpolation |
 | Missing data | No extrapolation, no excessive gap bridging, minimum coverage and pair count |
 | Metrics | RMSE, MAE, bias, maximum residual, signed drift on irregular timestamps |
-| Numeric robustness | Overflow rejection and finite, scaled residual metrics |
+| Numeric robustness | Overflow rejection, finite scaled residual metrics, rounding at positive gap/tolerance/grid bounds, exact zero threshold |
 | Gate integrity | Relative tolerances for signed reference, violation detection, all-channel pass rule |
 | Lag diagnostics | Positive and negative lag, constant signal, ambiguous minima, boundary, common support |
 | CLI behavior | Pass/fail/error exit codes, JSON output, invalid/duplicate keys, input overwrite prevention |
 
-Run `python -m unittest discover -s tests -v` (60 distinct local tests), then execute the two example commands in README.
+Run `python -m unittest discover -s tests -v` (68 distinct local tests), then execute the two example commands in README.
 
 ## Example result, Python 3.12 (synthetic)
 - Nominal: 201 reference and observed rows, 100% coverage, RMSE 0.004 m, zero violations, pass.
