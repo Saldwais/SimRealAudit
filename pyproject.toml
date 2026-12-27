@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "simreal-audit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline, evidence-first sim-to-real mismatch auditing for numeric lab experiment logs"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -55,3 +55,7 @@ This is a log-comparison tool, not robot control software, calibration software,
 - [AgentBoss](https://github.com/Saldwais/AgentBoss): authorization and audit evidence for agent tools.
 
 MIT license. Maintained by Saleh Aldwais.
+
+### Optional contiguous diagnostic runs (v0.2.0)
+
+Set `"diagnostics": true` in the JSON configuration to report per-channel contiguous violation and missing-sample segments with first/last reference timestamps, sample count, observed span, and (for violations) the peak residual magnitude and time. Segments follow **adjacent reference samples**, not an inference about continuous-time failure; missing observations split violation runs. A single-sample span is zero. Counts reconcile to existing violation/missing totals. Default output remains unchanged and diagnostics cannot alter the pass/fail gate, tolerance, lag scan, interpolation, or physical model.

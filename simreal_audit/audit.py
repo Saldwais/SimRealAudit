@@ -149,8 +149,45 @@ def _lag(ref, obs, channel, offsets, max_gap, min_pairs):
         result["status"]="boundary"
     return result
 
+def _segments(classifications):
+    """Summarize adjacent failing/missing samples without changing the gate.
+
+    Missing samples split violation events; successful samples split both.
+    Durations span first-to-last sample in a run, not unobserved time.
+    """
+    runs = {"violation": [], "missing": []}
+    current = None
+    for kind,t,err in classifications:
+        if kind == "pass":
+            current = None
+            continue
+        if current is None or current[0] != kind:
+            entry={"start_s":t,"end_s":t,"sample_count":1,"span_s":0.0}
+            if kind=="violation":
+                entry["max_abs_error"]=err
+                entry["peak_time_s"]=t
+            runs[kind].append(entry)
+            current=(kind,entry)
+        else:
+            entry=current[1]
+            entry["end_s"]=t; entry["sample_count"]+=1
+            span=t-entry["start_s"]
+            if not math.isfinite(span):
+                raise AuditError("Non-finite diagnostic span")
+            entry["span_s"]=span
+            if kind=="violation" and err>entry["max_abs_error"]:
+                entry["max_abs_error"]=err; entry["peak_time_s"]=t
+    summary={}
+    for kind,segments in runs.items():
+        summary[kind+"_runs"]=segments
+        summary[kind+"_run_count"]=len(segments)
+        summary[kind+"_sample_count"]=sum(x["sample_count"] for x in segments)
+        summary["longest_"+kind+"_run_samples"]=max((x["sample_count"] for x in segments),default=0)
+        summary["longest_"+kind+"_run_span_s"]=max((x["span_s"] for x in segments),default=0.0)
+    return summary
+
 def audit(ref: Trace, obs: Trace, *, tolerances: dict[str, tuple[float,float]], max_gap_s: float,
-          min_coverage: float=0.9, min_pairs: int=3, max_lag_s: float=0, lag_step_s: float=0.01) -> dict:
+          min_coverage: float=0.9, min_pairs: int=3, max_lag_s: float=0, lag_step_s: float=0.01, diagnostics: bool=False) -> dict:
     """Unshifted mismatch gate, plus bounded lag diagnostic that cannot alter gate.
 
     Inputs must use common clock, units, coordinate frame and scalar quantities.
@@ -160,6 +197,8 @@ def audit(ref: Trace, obs: Trace, *, tolerances: dict[str, tuple[float,float]], 
     and sample requirements and all compared rows must pass. Missing rows are
     reflected in coverage.
     """
+    if type(diagnostics) is not bool:
+        raise AuditError("diagnostics must be boolean")
     _finite(max_gap_s,"max_gap_s")
     if max_gap_s == 0:
         raise AuditError("max_gap_s must be positive")
@@ -193,9 +232,11 @@ def audit(ref: Trace, obs: Trace, *, tolerances: dict[str, tuple[float,float]], 
         times, errors = [], []
         violations = 0
         first = None
+        classifications = [] if diagnostics else None
         for t,value in zip(ref.time,ref.values[name]):
             actual = _interpolate(obs,name,t,max_gap_s)
             if actual is None:
+                if diagnostics: classifications.append(("missing", t, None))
                 continue
             times.append(t)
             error = _difference(actual,value)
@@ -203,7 +244,9 @@ def audit(ref: Trace, obs: Trace, *, tolerances: dict[str, tuple[float,float]], 
             limit = abs_tol+rel_tol*abs(value)
             if not math.isfinite(limit):
                 raise AuditError("Tolerance overflow")
-            if _exceeds(abs(error),limit):
+            failed = _exceeds(abs(error),limit)
+            if diagnostics: classifications.append(("violation" if failed else "pass", t, abs(error)))
+            if failed:
                 violations += 1
                 if first is None:
                     first = t
@@ -212,4 +255,9 @@ def audit(ref: Trace, obs: Trace, *, tolerances: dict[str, tuple[float,float]], 
         if status=="fail":
             report["status"]="fail"
         report["channels"][name] = {"status":status,"matched_pairs":len(errors),"missing_pairs":len(ref.time)-len(errors),"coverage":coverage,"absolute_tolerance":abs_tol,"relative_tolerance":rel_tol,"violations":violations,"first_violation_s":first,"rmse":_rms(errors) if errors else None,"mae":_scaled_mean(list(map(abs,errors))) if errors else None,"bias":_scaled_mean(errors) if errors else None,"max_abs_error":max(map(abs,errors)) if errors else None,"residual_drift_per_s":_slope(times, errors) if len(errors)>=2 else None,"lag":_lag(ref,obs,name,offsets,max_gap_s,min_pairs)}
+        if diagnostics:
+            # Segments follow adjacent reference sample indices, not a continuous-time failure claim.
+            report["channels"][name]["diagnostics"] = _segments(classifications)
+    if diagnostics:
+        report["settings"]["diagnostics"] = True
     return report
