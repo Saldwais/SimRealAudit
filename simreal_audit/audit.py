@@ -1,0 +1,205 @@
+"""Time-domain audit of paired civil robotics experiment logs.
+
+No hardware control, fitting, tuning or safety certification.
+"""
+from __future__ import annotations
+from bisect import bisect_left
+import csv
+from dataclasses import dataclass
+import math
+from pathlib import Path
+from statistics import fmean
+
+class AuditError(ValueError):
+    """Raised for invalid data or experiment settings."""
+
+@dataclass(frozen=True)
+class Trace:
+    time: tuple[float, ...]
+    values: dict[str, tuple[float, ...]]
+
+    def __post_init__(self):
+        if len(self.time) < 2 or not all(math.isfinite(t) for t in self.time):
+            raise AuditError("At least two finite timestamps are required")
+        if any(b <= a or not math.isfinite(b-a) for a,b in zip(self.time, self.time[1:])):
+            raise AuditError("Timestamps must be strictly increasing with finite differences")
+        if not self.values or "time_s" in self.values:
+            raise AuditError("At least one named numeric channel is required")
+        for name, channel in self.values.items():
+            if not isinstance(name, str) or not name or len(channel) != len(self.time):
+                raise AuditError(f"Invalid channel: {name!r}")
+            if not all(math.isfinite(x) for x in channel):
+                raise AuditError(f"Non-finite value in channel {name!r}")
+
+def read_csv(path: str | Path) -> Trace:
+    """Read time_s and one or more numeric scalar channels, without imputation."""
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as file:
+            reader = csv.reader(file, strict=True)
+            header = next(reader, [])
+            if not header or header[0] != "time_s" or any(not n or n != n.strip() for n in header):
+                raise AuditError("First column must be time_s; headers must be nonempty and trimmed")
+            if len(set(header)) != len(header) or len(header) < 2:
+                raise AuditError("Unique headers and at least one channel required")
+            cols = [[] for _ in header]
+            for line, row in enumerate(reader, 2):
+                if len(row) != len(header):
+                    raise AuditError(f"Wrong column count at row {line}")
+                try:
+                    nums = [float(v) for v in row]
+                except ValueError as exc:
+                    raise AuditError(f"Non-numeric cell at row {line}") from exc
+                if not all(math.isfinite(v) for v in nums):
+                    raise AuditError(f"Non-finite cell at row {line}")
+                for col, value in zip(cols, nums):
+                    col.append(value)
+    except (OSError, UnicodeError, csv.Error) as exc:
+        raise AuditError(f"Cannot read CSV: {exc}") from exc
+    return Trace(tuple(cols[0]), dict(zip(header[1:], map(tuple, cols[1:]))))
+
+def _finite(x, label, *, low=0.0, high=None):
+    try:
+        valid = not isinstance(x, bool) and isinstance(x,(int,float)) and math.isfinite(x) and x >= low and (high is None or x <= high)
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise AuditError(f"{label} must be finite and within the allowed range")
+    return float(x)
+
+def _interpolate(trace, channel, t, max_gap):
+    if not math.isfinite(t):
+        return None
+    idx = bisect_left(trace.time, t)
+    vals = trace.values[channel]
+    if idx < len(vals) and trace.time[idx] == t:
+        return vals[idx]
+    if idx == 0 or idx == len(vals):
+        return None
+    a, b = trace.time[idx-1], trace.time[idx]
+    if b-a > max_gap:
+        return None
+    w = (t-a)/(b-a)
+    result = (1-w)*vals[idx-1] + w*vals[idx]
+    if not math.isfinite(result):
+        raise AuditError("Non-finite interpolated value")
+    return result
+
+def _rms(xs):
+    scale = max(map(abs, xs), default=0)
+    return 0.0 if scale == 0 else scale * math.sqrt(fmean((x/scale)**2 for x in xs))
+
+def _difference(a,b):
+    d = a-b
+    if not math.isfinite(d):
+        raise AuditError("Numeric overflow while calculating residual")
+    return d
+
+def _scaled_mean(values):
+    scale = max(map(abs,values),default=0)
+    return 0.0 if scale == 0 else scale*fmean(v/scale for v in values)
+
+def _slope(times, errors):
+    x0 = times[0]
+    span = times[-1]-x0
+    if not math.isfinite(span) or span <= 0:
+        raise AuditError("Invalid timestamp span")
+    normalized = [(t-x0)/span for t in times]
+    center = fmean(normalized)
+    ys = max(map(abs, errors))
+    if ys == 0:
+        return 0.0
+    x = [t-center for t in normalized]
+    y = [e/ys for e in errors]
+    den = math.fsum(v*v for v in x)
+    result = (math.fsum(a*b for a,b in zip(x,y))/den) * (ys/span)
+    if not math.isfinite(result):
+        raise AuditError("Non-finite drift estimate")
+    return result
+
+def _lag(ref, obs, channel, offsets, max_gap, min_pairs):
+    """Diagnostic grid search: all candidates scored on identical ref rows."""
+    if len(offsets) < 2:
+        return {"status":"disabled","lag_s":None,"common_pairs":0}
+    observed = []
+    reference = []
+    for t, value in zip(ref.time, ref.values[channel]):
+        candidates = [_interpolate(obs,channel,t+dt,max_gap) for dt in offsets]
+        if all(v is not None for v in candidates):
+            observed.append(candidates)
+            reference.append(value)
+    if len(reference) < min_pairs:
+        return {"status":"insufficient_common_support","lag_s":None,"common_pairs":len(reference)}
+    if max(reference)==min(reference):
+        return {"status":"constant_reference","lag_s":None,"common_pairs":len(reference)}
+    errors = [_rms([_difference(row[i],v) for row,v in zip(observed, reference)]) for i in range(len(offsets))]
+    best = min(errors)
+    unique = [i for i,v in enumerate(errors) if math.isclose(v,best,rel_tol=1e-8,abs_tol=1e-12)]
+    result = {"status":"estimated" if len(unique)==1 else "ambiguous","lag_s":offsets[unique[0]] if len(unique)==1 else None,"common_pairs":len(reference),"best_rmse":best,"lag_zero_rmse":errors[offsets.index(0.0)]}
+    if len(unique)==1 and unique[0] in (0,len(offsets)-1):
+        result["status"]="boundary"
+    return result
+
+def audit(ref: Trace, obs: Trace, *, tolerances: dict[str, tuple[float,float]], max_gap_s: float,
+          min_coverage: float=0.9, min_pairs: int=3, max_lag_s: float=0, lag_step_s: float=0.01) -> dict:
+    """Unshifted mismatch gate, plus bounded lag diagnostic that cannot alter gate.
+
+    Inputs must use common clock, units, coordinate frame and scalar quantities.
+    Tolerances are (absolute, relative); each ref sample needs abs(error) <=
+    absolute + relative * abs(reference). No extrapolation or interpolation
+    across gaps larger than max_gap_s. Every selected channel must meet coverage
+    and sample requirements and all compared rows must pass. Missing rows are
+    reflected in coverage.
+    """
+    _finite(max_gap_s,"max_gap_s")
+    if max_gap_s == 0:
+        raise AuditError("max_gap_s must be positive")
+    _finite(min_coverage,"min_coverage",high=1)
+    if min_coverage <= 0:
+        raise AuditError("min_coverage must be positive")
+    if isinstance(min_pairs,bool) or not isinstance(min_pairs,int) or min_pairs<2:
+        raise AuditError("min_pairs must be an integer of at least 2")
+    _finite(max_lag_s,"max_lag_s")
+    _finite(lag_step_s,"lag_step_s")
+    if lag_step_s <= 0:
+        raise AuditError("lag_step_s must be positive")
+    if not isinstance(tolerances, dict) or not tolerances:
+        raise AuditError("At least one channel tolerance is required")
+    ratio = max_lag_s/lag_step_s
+    if not math.isfinite(ratio) or ratio > 100:
+        raise AuditError("Lag grid must have at most 201 offsets")
+    steps = round(ratio)
+    if max_lag_s and (steps == 0 or not math.isclose(ratio,steps,rel_tol=1e-10,abs_tol=1e-10)):
+        raise AuditError("max_lag_s must be an integer multiple of lag_step_s")
+    offsets = [i*lag_step_s for i in range(-steps,steps+1)]
+    if len(offsets)!=len(set(offsets)):
+        raise AuditError("Lag step too small for diagnostic precision")
+    report = {"schema_version":1,"status":"pass","settings":{"max_gap_s":max_gap_s,"min_coverage":min_coverage,"min_pairs":min_pairs,"max_lag_s":max_lag_s,"lag_step_s":lag_step_s},"reference_rows":len(ref.time),"observed_rows":len(obs.time),"channels":{}}
+    for name, tol in tolerances.items():
+        if name not in ref.values or name not in obs.values:
+            raise AuditError(f"Missing channel: {name!r}")
+        if not isinstance(tol,(tuple,list)) or len(tol)!=2:
+            raise AuditError("Tolerance must be [absolute, relative]")
+        abs_tol,rel_tol = (_finite(v,f"{name} tolerance") for v in tol)
+        times, errors = [], []
+        violations = 0
+        first = None
+        for t,value in zip(ref.time,ref.values[name]):
+            actual = _interpolate(obs,name,t,max_gap_s)
+            if actual is None:
+                continue
+            times.append(t)
+            error = _difference(actual,value)
+            errors.append(error)
+            limit = abs_tol+rel_tol*abs(value)
+            if not math.isfinite(limit):
+                raise AuditError("Tolerance overflow")
+            if abs(error)>limit:
+                violations += 1
+                if first is None:
+                    first = t
+        coverage = len(errors)/len(ref.time)
+        status = "pass" if coverage>=min_coverage and len(errors)>=min_pairs and not violations else "fail"
+        if status=="fail":
+            report["status"]="fail"
+        report["channels"][name] = {"status":status,"matched_pairs":len(errors),"missing_pairs":len(ref.time)-len(errors),"coverage":coverage,"absolute_tolerance":abs_tol,"relative_tolerance":rel_tol,"violations":violations,"first_violation_s":first,"rmse":_rms(errors) if errors else None,"mae":_scaled_mean(list(map(abs,errors))) if errors else None,"bias":_scaled_mean(errors) if errors else None,"max_abs_error":max(map(abs,errors)) if errors else None,"residual_drift_per_s":_slope(times, errors) if len(errors)>=2 else None,"lag":_lag(ref,obs,name,offsets,max_gap_s,min_pairs)}
+    return report
