@@ -1,6 +1,8 @@
 # SimRealAudit
 
-![SimRealAudit marketing illustration](docs/marketing/project-cover.jpg)
+[![SimRealAudit project showcase and documented evidence](docs/marketing/project-evidence.jpg)](https://github.com/Saldwais/SimRealAudit/blob/main/validation/aloha-static-battery-action-state.md)
+
+**[Explore the documented evidence](https://github.com/Saldwais/SimRealAudit/blob/main/validation/aloha-static-battery-action-state.md)** · [View original project artwork](docs/marketing/project-cover.jpg)
 
 **Measure the simulation-to-real gap before claiming a successful transfer.**
 
