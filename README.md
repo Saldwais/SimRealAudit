@@ -63,3 +63,15 @@ MIT license. Maintained by Saleh Aldwais.
 ### Optional contiguous diagnostic runs (v0.2.0)
 
 Set `"diagnostics": true` in the JSON configuration to report per-channel contiguous violation and missing-sample segments with first/last reference timestamps, sample count, observed span, and (for violations) the peak residual magnitude and time. Segments follow **adjacent reference samples**, not an inference about continuous-time failure; missing observations split violation runs. A single-sample span is zero. Counts reconcile to existing violation/missing totals. Default output remains unchanged and diagnostics cannot alter the pass/fail gate, tolerance, lag scan, interpolation, or physical model.
+
+## Audit experiment phases
+
+```sh
+python -m simreal_audit examples/reference.csv examples/nominal.csv --config examples/config.json --phases examples/phases.json
+```
+
+Define ordered, nonoverlapping phases in a JSON array with `name`, `start_s`, and `end_s`. Each phase includes its start and excludes its end. The original observed log is used, so interpolation and lag checks can use samples across phase boundaries. Each phase must meet the same coverage, sample-count, and tolerance settings. A phase with fewer than two reference rows is reported as `insufficient_data`. Exit status is nonzero if either the full audit or any phase fails, including when unassigned samples fail the full audit.
+
+## Latest verification
+
+On December 30, 2026, `python3 -m unittest discover -s tests -v`: **82/82 tests passed**. See [verification results](validation/2026-12-30-development.md). Automated checks used synthetic logs. No physical robot experiment was run.
